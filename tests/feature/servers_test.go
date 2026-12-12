@@ -262,6 +262,22 @@ func TestStaleAndOrphanedChecksAreDeleted(t *testing.T) {
 	client.AssertDatabaseEmpty("uptime_checks")
 }
 
+func TestDispatchTickQueuesDueServers(t *testing.T) {
+	client := tests.New(t)
+	client.FreezeSecond()
+	queued := queuetest.New(client)
+	user := client.Create(factories.User)
+	server := client.Create(factories.Server.For("user", user))
+
+	if err := client.Tick("uptime:dispatch-checks"); err != nil {
+		t.Fatal(err)
+	}
+
+	queued.AssertPushed(func(job queuetest.Job[jobs.CheckServer]) bool {
+		return job.Job.ServerID == server.ID
+	})
+}
+
 type fakeLog struct {
 	results map[int64]uptime.Result
 }

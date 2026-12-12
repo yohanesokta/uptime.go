@@ -1,6 +1,8 @@
 package bootstrap
 
 import (
+	"time"
+
 	laravel "go.laravel.com"
 	"go.laravel.com/auth"
 	"go.laravel.com/config"
@@ -49,6 +51,16 @@ func Options() laravel.Options {
 		Schedule:  commands.Schedule,
 		Listeners: listeners.All,
 		Jobs:      jobs.All,
+
+		Ticks: []laravel.Tick{
+			{
+				Name:        "uptime:dispatch-checks",
+				Every:       5 * time.Second,
+				Immediately: true,
+				When:        func(host laravel.Host) bool { return host.IsServer() },
+				Run:         jobs.DispatchDueChecks,
+			},
+		},
 
 		Services: laravel.BuildServices(services.New),
 	}
