@@ -9,4 +9,6 @@ var All = []db.Migration{
 	{Name: "2026_12_12_000000_add_social_login_to_users_table", Run: addSocialLoginToUsersTable},
 	{Name: "2026_12_12_010000_create_servers_table", Run: createServersTable},
 	{Name: "2026_12_12_010001_create_uptime_checks_table", Run: createUptimeChecksTable},
+	{Name: "2026_12_12_020000_create_server_groups_table", Run: createServerGroupsTable},
+	{Name: "2026_12_12_020001_add_server_group_id_to_servers_table", Run: addServerGroupIDToServersTable},
 }

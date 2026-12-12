@@ -5,6 +5,7 @@ import (
 
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/urls"
 	"go.laravel.com/web"
 
 	"app/models"
@@ -18,10 +19,25 @@ type Summary struct {
 	Down  int `json:"down"`
 }
 
+type Group struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	ShareURL    string `json:"share_url"`
+	ServerCount int    `json:"server_count"`
+}
+
 func Show(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
 	if user == nil {
 		return web.Abort(401)
+	}
+
+	groups, err := model.Query[models.ServerGroup]().
+		WhereEq("user_id", user.ID).
+		OrderBy("name").
+		Get(r)
+	if err != nil {
+		return web.Fail(err)
 	}
 
 	servers, err := model.Query[models.Server]().
@@ -62,8 +78,34 @@ func Show(r *web.Request) *web.Response {
 		}
 	}
 
+	counts := make(map[int64]int, len(groups))
+	for _, server := range servers {
+		if server.ServerGroupID != nil {
+			counts[*server.ServerGroupID]++
+		}
+	}
+
+	groupViews := make([]Group, len(groups))
+	for i, group := range groups {
+		groupViews[i] = Group{
+			ID:          group.ID,
+			Name:        group.Name,
+			ServerCount: counts[group.ID],
+		}
+
+		if group.ShareToken != nil {
+			shareURL, err := urls.Route(r, "public.status", "token", *group.ShareToken)
+			if err != nil {
+				return web.Fail(err)
+			}
+
+			groupViews[i].ShareURL = shareURL
+		}
+	}
+
 	return inertia.Render("Dashboard", inertia.Props{
 		"servers": views,
+		"groups":  groupViews,
 		"summary": summary,
 	})
 }

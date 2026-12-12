@@ -19,6 +19,7 @@ type Server struct {
 	UserID             int64        `json:"user_id"`
 	Name               string       `json:"name"`
 	URL                string       `json:"url"`
+	ServerGroupID      *int64       `json:"server_group_id"`
 	IntervalSeconds    int          `json:"interval_seconds"`
 	TimeoutSeconds     int          `json:"timeout_seconds"`
 	IsActive           bool         `json:"is_active"`

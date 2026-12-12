@@ -6,6 +6,7 @@ import (
 
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
+	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/str"
@@ -22,15 +23,23 @@ import (
 type StoreServer struct {
 	Name            string `json:"name"`
 	URL             string `json:"url"`
+	ServerGroupID   *int64 `json:"server_group_id"`
 	IntervalSeconds int    `json:"interval_seconds"`
 }
 
-func (f *StoreServer) Rules() validation.Rules {
+func (f *StoreServer) Rules(r *web.Request) (validation.Rules, error) {
+	user := models.CurrentUser(r)
+	userID := int64(0)
+	if user != nil {
+		userID = user.ID
+	}
+
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
 		rule.Field(&f.URL, rule.Required, rule.URL, rule.URLSchemes("http", "https"), rule.Max(2048)),
+		rule.Field(&f.ServerGroupID, model.Exists[models.ServerGroup]().Where("user_id", userID)),
 		rule.Field(&f.IntervalSeconds, rule.Required, rule.In(5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60)),
-	)
+	), nil
 }
 
 func Store(r *web.Request) *web.Response {
@@ -48,6 +57,7 @@ func Store(r *web.Request) *web.Response {
 		UserID:          user.ID,
 		Name:            form.Name,
 		URL:             form.URL,
+		ServerGroupID:   form.ServerGroupID,
 		IntervalSeconds: form.IntervalSeconds,
 		TimeoutSeconds:  timeoutFor(form.IntervalSeconds),
 		IsActive:        true,
@@ -65,6 +75,45 @@ func Store(r *web.Request) *web.Response {
 	inertia.Flash(r, "status", "Server added. The first check is on its way.")
 
 	return web.RedirectRoute("servers.show", "server", &server)
+}
+
+type UpdateServer struct {
+	ServerGroupID validation.Sometimes[*int64] `json:"server_group_id"`
+}
+
+func (f *UpdateServer) Rules(r *web.Request) (validation.Rules, error) {
+	user := models.CurrentUser(r)
+	userID := int64(0)
+	if user != nil {
+		userID = user.ID
+	}
+
+	return validation.For(f,
+		rule.Field(&f.ServerGroupID, model.Exists[models.ServerGroup]().Where("user_id", userID)),
+	), nil
+}
+
+func Update(r *web.Request) *web.Response {
+	server, err := model.FromRoute[models.Server](r, "server")
+	if err != nil {
+		return web.Fail(err)
+	}
+	if err := auth.Authorize(r, models.ViewServer(&server)); err != nil {
+		return web.Fail(err)
+	}
+
+	form, err := r.Validate[UpdateServer]()
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	if err := model.Update(r, &server, db.Values{"server_group_id": form.ServerGroupID}); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.Flash(r, "status", "Server group updated.")
+
+	return web.Back()
 }
 
 type Stats struct {
