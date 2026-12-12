@@ -10,6 +10,7 @@ import (
 
 	"app/handlers/dashboard"
 	"app/handlers/home"
+	"app/handlers/servers"
 	"app/handlers/sessions"
 	"app/handlers/sociallogin"
 )
@@ -26,6 +27,11 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Get("/dashboard", dashboard.Show).Name("dashboard")
+
+		route.Post("/servers", servers.Store).Name("servers.store")
+		route.Get("/servers/{server}", servers.Show).Name("servers.show")
+		route.Delete("/servers/{server}", servers.Destroy).Name("servers.destroy")
+
 		route.Post("/logout", sessions.Destroy).Name("logout")
 	})
 
