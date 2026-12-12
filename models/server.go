@@ -42,6 +42,12 @@ func ViewServer(server *Server) auth.Ability[User] {
 	}
 }
 
+func UpdateServer(server *Server) auth.Ability[User] {
+	return func(_ context.Context, user *User) error {
+		return auth.Allow(user.ID == server.UserID)
+	}
+}
+
 func DeleteServer(server *Server) auth.Ability[User] {
 	return func(_ context.Context, user *User) error {
 		return auth.Allow(user.ID == server.UserID)

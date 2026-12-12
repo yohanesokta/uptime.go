@@ -3,6 +3,7 @@ package servers
 import (
 	"log/slog"
 	"math"
+	"time"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
@@ -78,7 +79,10 @@ func Store(r *web.Request) *web.Response {
 }
 
 type UpdateServer struct {
-	ServerGroupID validation.Sometimes[*int64] `json:"server_group_id"`
+	Name            validation.Sometimes[string] `json:"name"`
+	URL             validation.Sometimes[string] `json:"url"`
+	ServerGroupID   validation.Sometimes[*int64] `json:"server_group_id"`
+	IntervalSeconds validation.Sometimes[int]    `json:"interval_seconds"`
 }
 
 func (f *UpdateServer) Rules(r *web.Request) (validation.Rules, error) {
@@ -89,7 +93,10 @@ func (f *UpdateServer) Rules(r *web.Request) (validation.Rules, error) {
 	}
 
 	return validation.For(f,
+		rule.Field(&f.Name, rule.Required, rule.Max(255)),
+		rule.Field(&f.URL, rule.Required, rule.URL, rule.URLSchemes("http", "https"), rule.Max(2048)),
 		rule.Field(&f.ServerGroupID, model.Exists[models.ServerGroup]().Where("user_id", userID)),
+		rule.Field(&f.IntervalSeconds, rule.Required, rule.In(5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60)),
 	), nil
 }
 
@@ -98,7 +105,7 @@ func Update(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if err := auth.Authorize(r, models.ViewServer(&server)); err != nil {
+	if err := auth.Authorize(r, models.UpdateServer(&server)); err != nil {
 		return web.Fail(err)
 	}
 
@@ -107,11 +114,45 @@ func Update(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
-	if err := model.Update(r, &server, db.Values{"server_group_id": form.ServerGroupID}); err != nil {
+	values := db.Values{}
+	if name, ok := form.Name.Get(); ok {
+		values["name"] = name
+	}
+	if url, ok := form.URL.Get(); ok {
+		values["url"] = url
+	}
+	if groupID, ok := form.ServerGroupID.Get(); ok {
+		values["server_group_id"] = groupID
+	}
+
+	refresh := false
+	if interval, ok := form.IntervalSeconds.Get(); ok {
+		values["interval_seconds"] = interval
+		values["timeout_seconds"] = timeoutFor(interval)
+		refresh = true
+	}
+	if _, ok := form.URL.Get(); ok {
+		refresh = true
+	}
+	if refresh {
+		values["next_check_at"] = date.Now(r)
+	}
+
+	if len(values) == 0 {
+		return web.Back()
+	}
+
+	if err := model.Update(r, &server, values); err != nil {
 		return web.Fail(err)
 	}
 
-	inertia.Flash(r, "status", "Server group updated.")
+	if refresh {
+		if err := jobs.QueueCheck(r, &server); err != nil {
+			slog.WarnContext(r, "could not queue an uptime check after the edit", "server_id", server.ID, "error", err)
+		}
+	}
+
+	inertia.Flash(r, "status", "Server settings updated.")
 
 	return web.Back()
 }
@@ -124,12 +165,28 @@ type Stats struct {
 	AvgResponseTimeMS float64 `json:"avg_response_time_ms"`
 }
 
+type Day struct {
+	Date   string  `json:"date"`
+	Total  int     `json:"total"`
+	Up     int     `json:"up"`
+	Down   int     `json:"down"`
+	Uptime float64 `json:"uptime"`
+}
+
 func Show(r *web.Request) *web.Response {
 	server, err := model.FromRoute[models.Server](r, "server")
 	if err != nil {
 		return web.Fail(err)
 	}
 	if err := auth.Authorize(r, models.ViewServer(&server)); err != nil {
+		return web.Fail(err)
+	}
+
+	groups, err := model.Query[models.ServerGroup]().
+		WhereEq("user_id", server.UserID).
+		OrderBy("name").
+		Get(r)
+	if err != nil {
 		return web.Fail(err)
 	}
 
@@ -168,6 +225,16 @@ func Show(r *web.Request) *web.Response {
 		stats.AvgResponseTimeMS = math.Round(*average*100) / 100
 	}
 
+	days, err := dailyStatus(r, &server)
+	if err != nil {
+		return web.Fail(err)
+	}
+
+	activeDays := int(date.Now(r).Sub(server.CreatedAt).Hours()/24) + 1
+	if activeDays < 1 {
+		activeDays = 1
+	}
+
 	latest := uptime.StoredResult(server)
 	if results, err := services.From(r).UptimeLog.Latest(r, []int64{server.ID}); err != nil {
 		slog.WarnContext(r, "could not read the uptime quick log", "server_id", server.ID, "error", err)
@@ -176,10 +243,62 @@ func Show(r *web.Request) *web.Response {
 	}
 
 	return inertia.Render("Servers/Show", inertia.Props{
-		"server": uptime.ServerStatus{Server: server, Latest: latest},
-		"checks": checks,
-		"stats":  stats,
+		"server":      uptime.ServerStatus{Server: server, Latest: latest},
+		"checks":      checks,
+		"stats":       stats,
+		"days":        days,
+		"groups":      groups,
+		"active_days": activeDays,
 	})
+}
+
+// dailyStatus aggregates the last 90 days of checks into one bucket per day so
+// the detail page can draw an activity grid without loading every check.
+func dailyStatus(r *web.Request, server *models.Server) ([]Day, error) {
+	now := date.Now(r)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	start := today.AddDate(0, 0, -90)
+
+	type row struct {
+		Day   string `db:"day"`
+		Total int    `db:"total"`
+		Up    int    `db:"up"`
+	}
+
+	rows, err := db.Table("uptime_checks").
+		SelectRaw("date_format(checked_at, '%Y-%m-%d') as day").
+		SelectRaw("count(*) as total").
+		SelectRaw("sum(case when status = ? then 1 else 0 end) as up", models.StatusUp).
+		WhereEq("server_id", server.ID).
+		WhereGe("checked_at", start).
+		GroupBy("day").
+		OrderBy("day").
+		Get[row](r)
+	if err != nil {
+		return nil, err
+	}
+
+	buckets := make(map[string]row, len(rows))
+	for _, row := range rows {
+		buckets[row.Day] = row
+	}
+
+	days := make([]Day, 0, 91)
+	for day := start; !day.After(today); day = day.AddDate(0, 0, 1) {
+		key := day.Format("2006-01-02")
+		view := Day{Date: key}
+
+		if bucket, ok := buckets[key]; ok {
+			view.Total = bucket.Total
+			view.Up = bucket.Up
+			view.Down = bucket.Total - bucket.Up
+			view.Uptime = math.Round(float64(bucket.Up)/float64(bucket.Total)*10000) / 100
+		}
+
+		days = append(days, view)
+	}
+
+	return days, nil
 }
 
 func Destroy(r *web.Request) *web.Response {

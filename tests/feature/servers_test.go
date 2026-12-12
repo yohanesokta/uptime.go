@@ -71,6 +71,52 @@ func TestUsersCannotSeeAnotherUsersServer(t *testing.T) {
 	client.ActingAs(&other).Delete("/servers/" + strconv.FormatInt(server.ID, 10)).AssertForbidden()
 }
 
+func TestUsersCanEditServers(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	server := client.Create(factories.Server.For("user", user))
+	path := "/servers/" + strconv.FormatInt(server.ID, 10)
+
+	client.ActingAs(&user).From(path).PutJSON(path, map[string]any{
+		"name":             "Renamed API",
+		"url":              "https://example.com/new",
+		"interval_seconds": 30,
+	}).AssertRedirectBack()
+
+	client.AssertDatabaseHas("servers", db.Values{
+		"id":               server.ID,
+		"name":             "Renamed API",
+		"url":              "https://example.com/new",
+		"interval_seconds": 30,
+		"timeout_seconds":  10,
+	})
+}
+
+func TestServerEditsValidateTheURL(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	server := client.Create(factories.Server.For("user", user))
+	path := "/servers/" + strconv.FormatInt(server.ID, 10)
+
+	client.ActingAs(&user).From(path).PutJSON(path, map[string]any{
+		"url": "ftp://example.com",
+	}).AssertInvalid("url")
+
+	client.AssertDatabaseHas("servers", db.Values{"id": server.ID, "url": server.URL})
+}
+
+func TestServerDetailShowsActivityAndGroups(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	server := client.Create(factories.Server.For("user", user))
+	group := client.Create(factories.ServerGroup.For("user", user))
+
+	client.ActingAs(&user).Get("/servers/"+strconv.FormatInt(server.ID, 10)).
+		AssertInertia("Servers/Show").
+		AssertProp("active_days", 1).
+		AssertProp("groups.0.name", group.Name)
+}
+
 func TestDashboardListsOnlyTheUsersServers(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)

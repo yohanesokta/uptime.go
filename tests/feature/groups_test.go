@@ -91,7 +91,9 @@ func TestServersCanMoveBetweenGroups(t *testing.T) {
 func TestGroupsCanBeSharedAndRevoked(t *testing.T) {
 	client := tests.New(t)
 	user := client.Create(factories.User)
-	group := client.Create(factories.ServerGroup.For("user", user))
+	group := client.Create(factories.ServerGroup.For("user", user).State(func(_ *factory.Faker, group *models.ServerGroup) {
+		group.Name = "Production API"
+	}))
 	server := client.Create(factories.Server.For("user", user).State(func(_ *factory.Faker, server *models.Server) {
 		server.ServerGroupID = &group.ID
 	}))
@@ -114,12 +116,12 @@ func TestGroupsCanBeSharedAndRevoked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if shared.ShareToken == nil {
-		t.Fatal("the group did not receive a share token")
+	if shared.ShareToken == nil || *shared.ShareToken != "production-api" {
+		t.Fatalf("unexpected public slug: %v", shared.ShareToken)
 	}
 
 	guest := client.NewBrowser()
-	guest.Get("/status/"+*shared.ShareToken).
+	guest.Get("/status/production-api").
 		AssertInertia("PublicStatus").
 		AssertProp("group.name", group.Name).
 		AssertProp("summary.total", 1).
@@ -128,7 +130,39 @@ func TestGroupsCanBeSharedAndRevoked(t *testing.T) {
 
 	client.ActingAs(&user).From("/dashboard").Delete(groupsPath + "/share").AssertRedirectBack()
 
-	guest.Get("/status/" + *shared.ShareToken).AssertNotFound()
+	guest.Get("/status/production-api").AssertNotFound()
+}
+
+func TestPublicSlugsStayUnique(t *testing.T) {
+	client := tests.New(t)
+	user := client.Create(factories.User)
+	first := client.Create(factories.ServerGroup.For("user", user).State(func(_ *factory.Faker, group *models.ServerGroup) {
+		group.Name = "Production"
+	}))
+	second := client.Create(factories.ServerGroup.For("user", user).State(func(_ *factory.Faker, group *models.ServerGroup) {
+		group.Name = "Production"
+	}))
+
+	client.ActingAs(&user).From("/dashboard").
+		Post("/groups/"+strconv.FormatInt(first.ID, 10)+"/share", url.Values{}).AssertRedirectBack()
+	client.ActingAs(&user).From("/dashboard").
+		Post("/groups/"+strconv.FormatInt(second.ID, 10)+"/share", url.Values{}).AssertRedirectBack()
+
+	sharedFirst, err := model.Find[models.ServerGroup](client.Context(), first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharedSecond, err := model.Find[models.ServerGroup](client.Context(), second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if sharedFirst.ShareToken == nil || *sharedFirst.ShareToken != "production" {
+		t.Fatalf("unexpected first slug: %v", sharedFirst.ShareToken)
+	}
+	if sharedSecond.ShareToken == nil || *sharedSecond.ShareToken != "production-2" {
+		t.Fatalf("unexpected second slug: %v", sharedSecond.ShareToken)
+	}
 }
 
 func TestOnlyTheOwnerCanManageGroups(t *testing.T) {
