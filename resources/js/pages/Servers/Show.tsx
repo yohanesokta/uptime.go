@@ -308,7 +308,7 @@ export default function ShowServer() {
                             <div>
                                 <h2 className="text-sm font-semibold">Detailed check history</h2>
                                 <p className="mt-0.5 text-xs text-[#706f6c] dark:text-[#A1A09A]">
-                                    Stored in MySQL. The latest 200 checks are available.
+                                    The latest 200 checks are available.
                                 </p>
                             </div>
 
