@@ -1,0 +1,144 @@
+name: Build and Deploy
+
+on:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/uptime-go
+  ALTARE_APP_NAME: uptime-go
+  ALTARE_PORT: "8080"
+
+jobs:
+  build-and-deploy:
+    name: Build and deploy to Altare
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,format=long
+            type=raw,value=latest
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64
+
+      - name: Install Altare CLI
+        env:
+          ALTARE_TOKEN: ${{ secrets.ALTARE_TOKEN }}
+        run: |
+          curl -fsSL https://altare.gg/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+          altr --version
+
+      - name: Configure app environment on Altare
+        env:
+          ALTARE_TOKEN: ${{ secrets.ALTARE_TOKEN }}
+          APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
+        run: |
+          set -eu
+          export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+          # Sync app env vars from GitHub secret (contents of .env) if provided.
+          # This sets APP_KEY/GOOGLE_*/etc. Do NOT put Altare MYSQL_*/REDIS_* here;
+          # those are managed by Altare and mapped by docker/entrypoint.sh.
+          if [ -n "${APP_ENV_FILE:-}" ]; then
+            printf '%s\n' "$APP_ENV_FILE" > /tmp/app.env
+            # Force production-safe runtime defaults (override local .env values).
+            upsert_env() { key="$1"; val="$2"; if grep -q "^${key}=" /tmp/app.env; then sed -i "s|^${key}=.*|${key}=${val}|" /tmp/app.env; else printf '%s=%s\n' "$key" "$val" >> /tmp/app.env; fi; }
+            upsert_env APP_ENV production
+            upsert_env APP_DEBUG false
+            upsert_env LOG_CHANNEL stderr
+            upsert_env LOG_LEVEL info
+            upsert_env SERVER_HOST 0.0.0.0
+            upsert_env SERVER_PORT 8080
+            # Remove DB/Redis URL overrides that point to localhost; Altare/entrypoint provides them.
+            sed -i '/^DATABASE_URL=http:\/\/127.0.0.1/d;/^DATABASE_URL=mariadb:\/\/root@127.0.0.1/d;/^REDIS_URL=redis:\/\/127.0.0.1/d' /tmp/app.env
+
+            if altr docker info "$ALTARE_APP_NAME" >/dev/null 2>&1; then
+              # altr docker env set does not support --file; pass KEY=VALUE args.
+              mapfile -t ENV_ARGS < <(grep -v '^[[:space:]]*#' /tmp/app.env | grep -v '^[[:space:]]*$' | grep '=')
+              if [ ${#ENV_ARGS[@]} -gt 0 ]; then
+                altr docker env set "$ALTARE_APP_NAME" "${ENV_ARGS[@]}"
+              fi
+            else
+              echo "App does not exist yet; env will be applied during create."
+            fi
+          else
+            echo "APP_ENV_FILE secret not set; skipping env sync."
+          fi
+
+      - name: Deploy container to Altare
+        env:
+          ALTARE_TOKEN: ${{ secrets.ALTARE_TOKEN }}
+          APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          set -eu
+          export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+
+          IMAGE="${IMAGE_NAME}:sha-${GITHUB_SHA}"
+
+          if altr docker info "$ALTARE_APP_NAME" >/dev/null 2>&1; then
+            echo "Updating existing Altare docker app: $ALTARE_APP_NAME"
+            if [ -n "${GHCR_PULL_TOKEN:-}" ]; then
+              altr docker set "$ALTARE_APP_NAME" --image "$IMAGE_NAME" --tag "sha-${GITHUB_SHA}" --port "$ALTARE_PORT" --registry-user "${{ github.actor }}" --registry-token "$GHCR_PULL_TOKEN"
+            else
+              altr docker set "$ALTARE_APP_NAME" --image "$IMAGE_NAME" --tag "sha-${GITHUB_SHA}" --port "$ALTARE_PORT"
+            fi
+            altr docker redeploy "$ALTARE_APP_NAME"
+          else
+            echo "Creating Altare docker app: $ALTARE_APP_NAME"
+            CREATE_ARGS=(
+              "$ALTARE_APP_NAME"
+              "$IMAGE"
+              --port "$ALTARE_PORT"
+            )
+
+            if [ -n "${APP_ENV_FILE:-}" ]; then
+              CREATE_ARGS+=(--env-file /tmp/app.env)
+            fi
+
+            if [ -n "${GHCR_PULL_TOKEN:-}" ]; then
+              CREATE_ARGS+=(--registry-user "${{ github.actor }}" --registry-token "$GHCR_PULL_TOKEN")
+            fi
+
+            altr docker create "${CREATE_ARGS[@]}"
+          fi
+
+          altr docker info "$ALTARE_APP_NAME"

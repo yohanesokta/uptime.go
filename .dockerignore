@@ -1,0 +1,17 @@
+.git
+.github
+.agents
+.ai
+.env
+.env.*
+!.env.example
+node_modules
+storage/framework/air
+storage/framework/air-queue
+public/build
+bootstrap/ssr
+*.log
+.DS_Store
+Thumbs.db
+uptime
+app
