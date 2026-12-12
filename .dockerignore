@@ -13,5 +13,3 @@ bootstrap/ssr
 *.log
 .DS_Store
 Thumbs.db
-uptime
-app
