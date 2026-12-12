@@ -15,7 +15,7 @@ env:
   ALTARE_APP_NAME: uptime-go
   ALTARE_PORT: "8080"
   ALTARE_LOCATION: "sg-sgp"
-  ALTARE_APP_URL: "https://uptime-go.go.altare.global"
+  ALTARE_APP_URL: "https://uptimego.viyo.web.id"
 
 jobs:
   build-and-deploy:
