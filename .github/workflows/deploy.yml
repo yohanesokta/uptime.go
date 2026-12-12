@@ -61,9 +61,12 @@ jobs:
         env:
           ALTARE_TOKEN: ${{ secrets.ALTARE_TOKEN }}
         run: |
-          curl -fsSL https://altare.gg/install.sh | sh
+          set -eu
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/altr" "https://altare.gg/downloads/altr/0.8.1/altr-linux-amd64"
+          chmod +x "$HOME/.local/bin/altr"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
+          export PATH="$HOME/.local/bin:$PATH"
           altr --version
 
       - name: Configure app environment on Altare
