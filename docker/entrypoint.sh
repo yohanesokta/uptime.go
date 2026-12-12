@@ -12,12 +12,15 @@ if [ -n "${REDIS_CA_CERT_B64:-}" ]; then
   printf '%s' "$REDIS_CA_CERT_B64" | base64 -d > /app/storage/certs/redis-ca.crt
   export REDIS_CA_CERT_PATH="${REDIS_CA_CERT_PATH:-/app/storage/certs/redis-ca.crt}"
 fi
-# Combined bundle (useful if a client expects a single CA file).
+# Bundle system CAs + Altare self-signed DB certs. Go's crypto/x509 respects
+# SSL_CERT_FILE, so MySQL (tls=true) and Redis (rediss://) verify Altare certs.
 if [ -n "${MYSQL_CA_CERT_B64:-}" ] || [ -n "${REDIS_CA_CERT_B64:-}" ]; then
   : > /app/storage/certs/altare-db-ca.pem
+  [ -f /etc/ssl/certs/ca-certificates.crt ] && cat /etc/ssl/certs/ca-certificates.crt >> /app/storage/certs/altare-db-ca.pem
   [ -f /app/storage/certs/mysql-ca.crt ] && cat /app/storage/certs/mysql-ca.crt >> /app/storage/certs/altare-db-ca.pem
   [ -f /app/storage/certs/redis-ca.crt ] && { printf '\n' >> /app/storage/certs/altare-db-ca.pem; cat /app/storage/certs/redis-ca.crt >> /app/storage/certs/altare-db-ca.pem; }
   export DB_CA_BUNDLE_PATH="${DB_CA_BUNDLE_PATH:-/app/storage/certs/altare-db-ca.pem}"
+  export SSL_CERT_FILE="$DB_CA_BUNDLE_PATH"
 fi
 
 # Map Altare-provided MySQL env vars to Laravel Go's DATABASE_URL when present.
@@ -35,18 +38,18 @@ if [ -z "${DATABASE_URL:-}" ]; then
 fi
 
 # Altare MySQL requires TLS. go-sql-driver/mysql expects tls=... (not ssl-mode).
-# Use tls=skip-verify for compatibility (Altare requires TLS; CA cert files are also written above).
+# Use tls=true for compatibility (Altare requires TLS; CA cert files are also written above).
 case "${DATABASE_URL:-}" in
   mysql://*|mariadb://*)
     if printf '%s' "$DATABASE_URL" | grep -Eq '([?&])ssl-mode='; then
-      DATABASE_URL="$(printf '%s' "$DATABASE_URL" | sed -E 's/([?&])ssl-mode=[^&]*/\1tls=skip-verify/g')"
+      DATABASE_URL="$(printf '%s' "$DATABASE_URL" | sed -E 's/([?&])ssl-mode=[^&]*/\1tls=true/g')"
       export DATABASE_URL
     fi
     if ! printf '%s' "$DATABASE_URL" | grep -Eq '([?&])tls='; then
       if printf '%s' "$DATABASE_URL" | grep -q '?'; then
-        export DATABASE_URL="${DATABASE_URL}&tls=skip-verify"
+        export DATABASE_URL="${DATABASE_URL}&tls=true"
       else
-        export DATABASE_URL="${DATABASE_URL}?tls=skip-verify"
+        export DATABASE_URL="${DATABASE_URL}?tls=true"
       fi
     fi
     ;;
@@ -76,6 +79,10 @@ fi
 # Ensure the app listens on the container/Altare port.
 export SERVER_HOST="${SERVER_HOST:-0.0.0.0}"
 export SERVER_PORT="${SERVER_PORT:-${PORT:-8080}}"
+
+# Altare terminates TLS/proxies in front of the container (like Laravel Cloud).
+# Trust X-Forwarded-Host/Proto so TrustHosts accepts the public Altare domain.
+export LARAVEL_CLOUD="${LARAVEL_CLOUD:-1}"
 
 # Safe defaults for production container.
 export APP_ENV="${APP_ENV:-production}"

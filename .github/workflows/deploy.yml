@@ -15,6 +15,7 @@ env:
   ALTARE_APP_NAME: uptime-go
   ALTARE_PORT: "8080"
   ALTARE_LOCATION: "sg-sgp"
+  ALTARE_APP_URL: "https://uptime-go.go.altare.global"
 
 jobs:
   build-and-deploy:
@@ -113,6 +114,14 @@ jobs:
             upsert_env APP_DEBUG false
             upsert_env LOG_CHANNEL stderr
             upsert_env LOG_LEVEL info
+            # TrustHosts: APP_URL must match the public Altare domain or every route 400s.
+            upsert_env APP_URL "${ALTARE_APP_URL}"
+            upsert_env GOOGLE_REDIRECT_URI "${ALTARE_APP_URL}/auth/google/callback"
+            # Altare sits behind a proxy like Laravel Cloud: trust X-Forwarded-Host/Proto.
+            # Without this, TrustHosts sees the internal Host header and returns 400 for every route.
+            upsert_env LARAVEL_CLOUD 1
+            # Never overwrite a good APP_KEY with an empty one from a local .env.
+            sed -i '/^APP_KEY=$/d;/^APP_KEY=""$/d' /tmp/app.env
             # Remove DB/Redis URL overrides that point to localhost; Altare/entrypoint provides them.
             sed -i '/^DATABASE_URL=http:\/\/127.0.0.1/d;/^DATABASE_URL=mariadb:\/\/root@127.0.0.1/d;/^REDIS_URL=redis:\/\/127.0.0.1/d' /tmp/app.env
             # Altare manages PORT/SERVER_PORT; do not set them.
@@ -160,9 +169,9 @@ jobs:
           if altr docker info "$ALTARE_APP_NAME" >/dev/null 2>&1; then
             echo "Updating existing Altare docker app: $ALTARE_APP_NAME"
             if [ -n "${GHCR_PULL_TOKEN:-}" ]; then
-              altr docker set "$ALTARE_APP_NAME" --image "$IMAGE_NAME" --tag "sha-${GITHUB_SHA}" --port "$ALTARE_PORT" --registry-user "${{ github.actor }}" --registry-token "$GHCR_PULL_TOKEN"
+              altr docker set "$ALTARE_APP_NAME" --tag "sha-${GITHUB_SHA}" --registry-user "${{ github.actor }}" --registry-token "$GHCR_PULL_TOKEN"
             else
-              altr docker set "$ALTARE_APP_NAME" --image "$IMAGE_NAME" --tag "sha-${GITHUB_SHA}" --port "$ALTARE_PORT"
+              altr docker set "$ALTARE_APP_NAME" --tag "sha-${GITHUB_SHA}"
             fi
             altr docker redeploy "$ALTARE_APP_NAME"
           else
