@@ -173,7 +173,7 @@ jobs:
             else
               altr docker set "$ALTARE_APP_NAME" --tag "sha-${GITHUB_SHA}"
             fi
-            altr docker redeploy "$ALTARE_APP_NAME"
+            # NOTE: altr docker set above already deploys; a separate redeploy races ("already deploying").
           else
             echo "Creating Altare docker app: $ALTARE_APP_NAME (location: $ALTARE_LOCATION)"
             CREATE_ARGS=(
