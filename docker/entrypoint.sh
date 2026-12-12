@@ -45,6 +45,9 @@ case "${DATABASE_URL:-}" in
       DATABASE_URL="$(printf '%s' "$DATABASE_URL" | sed -E 's/([?&])ssl-mode=[^&]*/\1tls=true/g')"
       export DATABASE_URL
     fi
+    # Prefer verified TLS (CA bundle via SSL_CERT_FILE) over any stale skip-verify.
+    DATABASE_URL="$(printf '%s' "$DATABASE_URL" | sed -E 's/([?&])tls=skip-verify/\1tls=true/g')"
+    export DATABASE_URL
     if ! printf '%s' "$DATABASE_URL" | grep -Eq '([?&])tls='; then
       if printf '%s' "$DATABASE_URL" | grep -q '?'; then
         export DATABASE_URL="${DATABASE_URL}&tls=true"
