@@ -20,7 +20,6 @@ type PublicGroup struct {
 
 type Server struct {
 	Name             string         `json:"name"`
-	URL              string         `json:"url"`
 	IntervalSeconds  int            `json:"interval_seconds"`
 	Latest           *uptime.Result `json:"latest"`
 	UptimePercentage float64        `json:"uptime_percentage"`
@@ -75,7 +74,6 @@ func Show(r *web.Request) *web.Response {
 	for i, server := range servers {
 		view := Server{
 			Name:            server.Name,
-			URL:             server.URL,
 			IntervalSeconds: server.IntervalSeconds,
 		}
 

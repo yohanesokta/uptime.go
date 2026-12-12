@@ -10,7 +10,6 @@ interface CheckResult {
 
 interface PublicServer {
     name: string;
-    url: string;
     interval_seconds: number;
     latest: CheckResult | null;
     uptime_percentage: number;
@@ -84,7 +83,7 @@ export default function PublicStatus() {
                         ) : (
                             <div className="grid gap-4 lg:grid-cols-2">
                                 {servers.map((server) => (
-                                    <ServerCard key={server.url} server={server} />
+                                    <ServerCard key={server.name} server={server} />
                                 ))}
                             </div>
                         )}
@@ -126,7 +125,6 @@ function ServerCard({ server }: { server: PublicServer }) {
                         <StatusDot status={latest?.status} />
                         <h2 className="truncate text-sm font-semibold">{server.name}</h2>
                     </div>
-                    <p className="mt-1 truncate text-xs text-[#706f6c] dark:text-[#A1A09A]">{server.url}</p>
                 </div>
 
                 <span
