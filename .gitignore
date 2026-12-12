@@ -19,3 +19,6 @@
 /storage/framework/air
 /storage/framework/air-queue
 Thumbs.db
+
+# local certs (use GitHub/Altare secrets)
+cert/

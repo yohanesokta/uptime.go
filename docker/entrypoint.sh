@@ -1,8 +1,27 @@
 #!/bin/sh
 set -eu
 
+# Write Altare CA certs from env (base64) to files so DB/Redis clients/tools can use them.
+# This keeps certs out of the image/repo (supply via GitHub/Altare secrets).
+mkdir -p /app/storage/certs
+if [ -n "${MYSQL_CA_CERT_B64:-}" ]; then
+  printf '%s' "$MYSQL_CA_CERT_B64" | base64 -d > /app/storage/certs/mysql-ca.crt
+  export MYSQL_CA_CERT_PATH="${MYSQL_CA_CERT_PATH:-/app/storage/certs/mysql-ca.crt}"
+fi
+if [ -n "${REDIS_CA_CERT_B64:-}" ]; then
+  printf '%s' "$REDIS_CA_CERT_B64" | base64 -d > /app/storage/certs/redis-ca.crt
+  export REDIS_CA_CERT_PATH="${REDIS_CA_CERT_PATH:-/app/storage/certs/redis-ca.crt}"
+fi
+# Combined bundle (useful if a client expects a single CA file).
+if [ -n "${MYSQL_CA_CERT_B64:-}" ] || [ -n "${REDIS_CA_CERT_B64:-}" ]; then
+  : > /app/storage/certs/altare-db-ca.pem
+  [ -f /app/storage/certs/mysql-ca.crt ] && cat /app/storage/certs/mysql-ca.crt >> /app/storage/certs/altare-db-ca.pem
+  [ -f /app/storage/certs/redis-ca.crt ] && { printf '\n' >> /app/storage/certs/altare-db-ca.pem; cat /app/storage/certs/redis-ca.crt >> /app/storage/certs/altare-db-ca.pem; }
+  export DB_CA_BUNDLE_PATH="${DB_CA_BUNDLE_PATH:-/app/storage/certs/altare-db-ca.pem}"
+fi
+
 # Map Altare-provided MySQL env vars to Laravel Go's DATABASE_URL when present.
-# Prefer MYSQL_URL if Altare provides it; otherwise compose from MYSQL_* parts.
+# Prefer DATABASE_URL if already set; then MYSQL_URL; then compose from MYSQL_* parts.
 if [ -z "${DATABASE_URL:-}" ]; then
   if [ -n "${MYSQL_URL:-}" ]; then
     export DATABASE_URL="${MYSQL_URL}"
@@ -11,16 +30,32 @@ if [ -z "${DATABASE_URL:-}" ]; then
     MYSQL_USER="${MYSQL_USER:-root}"
     MYSQL_PASSWORD="${MYSQL_PASSWORD:-}"
     MYSQL_DATABASE="${MYSQL_DATABASE:-app}"
-    export DATABASE_URL="mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}"
+    export DATABASE_URL="mysql://${MYSQL_USER}:${MYSQL_PASSWORD}@${MYSQL_HOST}:${MYSQL_PORT}/${MYSQL_DATABASE}?tls=true"
   fi
 fi
 
+# Altare MySQL requires TLS. go-sql-driver/mysql expects tls=... (not ssl-mode).
+# Use tls=skip-verify for compatibility (Altare requires TLS; CA cert files are also written above).
+case "${DATABASE_URL:-}" in
+  mysql://*|mariadb://*)
+    if printf '%s' "$DATABASE_URL" | grep -Eq '([?&])ssl-mode='; then
+      DATABASE_URL="$(printf '%s' "$DATABASE_URL" | sed -E 's/([?&])ssl-mode=[^&]*/\1tls=skip-verify/g')"
+      export DATABASE_URL
+    fi
+    if ! printf '%s' "$DATABASE_URL" | grep -Eq '([?&])tls='; then
+      if printf '%s' "$DATABASE_URL" | grep -q '?'; then
+        export DATABASE_URL="${DATABASE_URL}&tls=skip-verify"
+      else
+        export DATABASE_URL="${DATABASE_URL}?tls=skip-verify"
+      fi
+    fi
+    ;;
+esac
+
 # Map Altare-provided Redis env vars to REDIS_URL when present.
-# Prefer REDIS_URL if Altare provides it; otherwise compose from REDIS_* parts.
+# Prefer REDIS_URL if already set; otherwise compose from REDIS_* parts.
 if [ -z "${REDIS_URL:-}" ]; then
-  if [ -n "${REDIS_URL:-}" ]; then
-    export REDIS_URL="${REDIS_URL}"
-  elif [ -n "${REDIS_HOST:-}" ]; then
+  if [ -n "${REDIS_HOST:-}" ]; then
     REDIS_PORT="${REDIS_PORT:-6379}"
     REDIS_SCHEME="redis"
     if [ "${REDIS_TLS:-false}" = "true" ] || [ "${REDIS_TLS:-0}" = "1" ]; then

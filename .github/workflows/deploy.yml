@@ -96,6 +96,8 @@ jobs:
         env:
           ALTARE_TOKEN: ${{ secrets.ALTARE_TOKEN }}
           APP_ENV_FILE: ${{ secrets.APP_ENV_FILE }}
+          MYSQL_CA_CERT_PEM: ${{ secrets.ALTARE_MYSQL_CA_CERT }}
+          REDIS_CA_CERT_PEM: ${{ secrets.ALTARE_REDIS_CA_CERT }}
         run: |
           set -eu
           export PATH="$HOME/.local/bin:/usr/local/bin:$PATH"
@@ -115,6 +117,21 @@ jobs:
             sed -i '/^DATABASE_URL=http:\/\/127.0.0.1/d;/^DATABASE_URL=mariadb:\/\/root@127.0.0.1/d;/^REDIS_URL=redis:\/\/127.0.0.1/d' /tmp/app.env
             # Altare manages PORT/SERVER_PORT; do not set them.
             sed -i '/^SERVER_PORT=/d;/^PORT=/d' /tmp/app.env
+            # Don't overwrite Altare-managed DB/Redis settings from local .env sync.
+            sed -i '/^DATABASE_URL=/d;/^REDIS_URL=/d;/^MYSQL_/d;/^REDIS_HOST=/d;/^REDIS_PORT=/d;/^REDIS_USERNAME=/d;/^REDIS_PASSWORD=/d;/^REDIS_TLS=/d' /tmp/app.env
+
+            # Pass CA certs for Altare MySQL/Valkey (required TLS, custom CA).
+            # Store as base64 in env vars; entrypoint writes them to files.
+            # Do NOT use ALTARE_* names for app env vars (reserved by Altare).
+            if [ -n "${MYSQL_CA_CERT_PEM:-}" ]; then
+              printf 'MYSQL_CA_CERT_B64=%s\n' "$(printf '%s' "$MYSQL_CA_CERT_PEM" | base64 -w0)" >> /tmp/app.env
+            fi
+            if [ -n "${REDIS_CA_CERT_PEM:-}" ]; then
+              printf 'REDIS_CA_CERT_B64=%s\n' "$(printf '%s' "$REDIS_CA_CERT_PEM" | base64 -w0)" >> /tmp/app.env
+            fi
+            if [ -n "${MYSQL_CA_CERT_PEM:-}" ] || [ -n "${REDIS_CA_CERT_PEM:-}" ]; then
+              printf 'DB_CA_BUNDLE_PATH=%s\n' "/app/storage/certs/altare-db-ca.pem" >> /tmp/app.env
+            fi
 
             if altr docker info "$ALTARE_APP_NAME" >/dev/null 2>&1; then
               # altr docker env set does not support --file; pass KEY=VALUE args.
