@@ -149,7 +149,7 @@ jobs:
             fi
             altr docker redeploy "$ALTARE_APP_NAME"
           else
-            echo "Creating Altare docker app: $ALTARE_APP_NAME"
+            echo "Creating Altare docker app: $ALTARE_APP_NAME (location: $ALTARE_LOCATION)"
             CREATE_ARGS=(
               "$ALTARE_APP_NAME"
               "$IMAGE"
@@ -165,7 +165,26 @@ jobs:
               CREATE_ARGS+=(--registry-user "${{ github.actor }}" --registry-token "$GHCR_PULL_TOKEN")
             fi
 
-            altr docker create "${CREATE_ARGS[@]}"
+            created=0
+            for attempt in 1 2 3 4 5; do
+              if altr docker create "${CREATE_ARGS[@]}"; then
+                created=1
+                break
+              fi
+              echo "Create attempt $attempt failed."
+              if altr docker info "$ALTARE_APP_NAME" >/dev/null 2>&1; then
+                echo "App exists after failed create; continuing."
+                created=1
+                break
+              fi
+              echo "Retrying in $((attempt * 15))s..."
+              sleep $((attempt * 15))
+            done
+
+            if [ "$created" -ne 1 ]; then
+              echo "Failed to create Altare app after retries."
+              exit 1
+            fi
           fi
 
           altr docker info "$ALTARE_APP_NAME"
