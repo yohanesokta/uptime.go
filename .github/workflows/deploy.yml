@@ -168,12 +168,32 @@ jobs:
 
           if altr docker info "$ALTARE_APP_NAME" >/dev/null 2>&1; then
             echo "Updating existing Altare docker app: $ALTARE_APP_NAME"
+            # NOTE: altr docker set already deploys; a separate redeploy races ("already deploying").
+            # The env-sync step and/or a previous run may still be deploying, so retry until free.
+            SET_ARGS=(--tag "sha-${GITHUB_SHA}")
             if [ -n "${GHCR_PULL_TOKEN:-}" ]; then
-              altr docker set "$ALTARE_APP_NAME" --tag "sha-${GITHUB_SHA}" --registry-user "${{ github.actor }}" --registry-token "$GHCR_PULL_TOKEN"
-            else
-              altr docker set "$ALTARE_APP_NAME" --tag "sha-${GITHUB_SHA}"
+              SET_ARGS+=(--registry-user "${{ github.actor }}" --registry-token "$GHCR_PULL_TOKEN")
             fi
-            # NOTE: altr docker set above already deploys; a separate redeploy races ("already deploying").
+            for attempt in $(seq 1 30); do
+              set +e
+              SET_OUT=$(altr docker set "$ALTARE_APP_NAME" "${SET_ARGS[@]}" 2>&1)
+              SET_STATUS=$?
+              set -e
+              echo "$SET_OUT"
+              if [ "$SET_STATUS" -eq 0 ]; then
+                break
+              fi
+              if echo "$SET_OUT" | grep -qi "already deploying"; then
+                echo "App is still deploying (attempt $attempt/30); waiting 20s..."
+                sleep 20
+                if [ "$attempt" -eq 30 ]; then
+                  echo "Timed out waiting for Altare to finish the previous deploy."
+                  exit 1
+                fi
+                continue
+              fi
+              exit "$SET_STATUS"
+            done
           else
             echo "Creating Altare docker app: $ALTARE_APP_NAME (location: $ALTARE_LOCATION)"
             CREATE_ARGS=(
