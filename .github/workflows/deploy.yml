@@ -60,14 +60,44 @@ jobs:
       - name: Install Altare CLI
         env:
           ALTARE_TOKEN: ${{ secrets.ALTARE_TOKEN }}
+          ALTR_VERSION: "0.8.1"
+          ALTR_DOWNLOAD_URL: ${{ secrets.ALTR_DOWNLOAD_URL }}
         run: |
           set -eu
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL -o "$HOME/.local/bin/altr" "https://altare.gg/downloads/altr/0.8.1/altr-linux-amd64"
+          URL="${ALTR_DOWNLOAD_URL:-https://altare.gg/downloads/altr/${ALTR_VERSION}/altr-linux-amd64}"
+          UA="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+          download() {
+            curl -fLsS -A "$UA" -H "Accept: application/octet-stream" -o "$HOME/.local/bin/altr" "$1" && return 0
+            wget -q --header="Accept: application/octet-stream" --user-agent="$UA" -O "$HOME/.local/bin/altr" "$1" && return 0
+            python3 - "$1" "$HOME/.local/bin/altr" <<'PYDL'
+          import urllib.request, sys
+          url, dest = sys.argv[1], sys.argv[2]
+          req = urllib.request.Request(url, headers={
+              "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+              "Accept": "application/octet-stream",
+          })
+          with urllib.request.urlopen(req, timeout=60) as r, open(dest, "wb") as f:
+              f.write(r.read())
+          PYDL
+          }
+          MIRROR_URL="https://github.com/yohanesokta/uptime.go/releases/download/altare-cli-v0.8.1/altr"
+          # Prefer explicit mirror URL secret (useful if altare.gg blocks CI IPs).
+          if [ -n "${ALTR_DOWNLOAD_URL:-}" ]; then
+            download "$ALTR_DOWNLOAD_URL"
+          else
+            # altare.gg may return 403 to some CI clients; try official then mirror.
+            download "$URL" || download "$MIRROR_URL" || {
+              echo "Failed to download altr CLI from altare.gg and mirror."
+              echo "Set GitHub secret ALTR_DOWNLOAD_URL to a reachable URL for altr-linux-amd64 v${ALTR_VERSION}."
+              exit 1
+            }
+          fi
+          test -s "$HOME/.local/bin/altr"
           chmod +x "$HOME/.local/bin/altr"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.local/bin:$PATH"
-          altr --version
+          "$HOME/.local/bin/altr" --version
 
       - name: Configure app environment on Altare
         env:
