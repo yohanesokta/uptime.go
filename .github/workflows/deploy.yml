@@ -14,6 +14,7 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/uptime-go
   ALTARE_APP_NAME: uptime-go
   ALTARE_PORT: "8080"
+  ALTARE_LOCATION: "sg-sgp"
 
 jobs:
   build-and-deploy:
@@ -153,6 +154,7 @@ jobs:
               "$ALTARE_APP_NAME"
               "$IMAGE"
               --port "$ALTARE_PORT"
+              --location "$ALTARE_LOCATION"
             )
 
             if [ -n "${APP_ENV_FILE:-}" ]; then
