@@ -166,23 +166,48 @@ jobs:
             fi
 
             created=0
-            for attempt in 1 2 3 4 5; do
-              if altr docker create "${CREATE_ARGS[@]}"; then
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              set +e
+              CREATE_OUT=$(altr docker create "${CREATE_ARGS[@]}" 2>&1)
+              CREATE_STATUS=$?
+              set -e
+              if [ "$CREATE_STATUS" -eq 0 ]; then
+                echo "$CREATE_OUT"
                 created=1
                 break
               fi
+
+              echo "$CREATE_OUT"
               echo "Create attempt $attempt failed."
+
               if altr docker info "$ALTARE_APP_NAME" >/dev/null 2>&1; then
                 echo "App exists after failed create; continuing."
                 created=1
                 break
               fi
-              echo "Retrying in $((attempt * 15))s..."
-              sleep $((attempt * 15))
+
+              # Altare SG can race on allocation_id; retry with backoff.
+              if echo "$CREATE_OUT" | grep -qi "allocation_id has already been taken\|reached its deployment limit\|failed to validate data"; then
+                SLEEP_SECS=$((attempt * 20))
+                [ "$SLEEP_SECS" -gt 120 ] && SLEEP_SECS=120
+                echo "Transient Altare capacity/allocation error. Retrying in ${SLEEP_SECS}s..."
+                sleep "$SLEEP_SECS"
+                continue
+              fi
+
+              # Unknown error: short retry a couple times, then fail.
+              if [ "$attempt" -lt 3 ]; then
+                echo "Retrying in 15s..."
+                sleep 15
+                continue
+              fi
+
+              echo "Failed to create Altare app (non-transient or repeated error)."
+              exit "$CREATE_STATUS"
             done
 
             if [ "$created" -ne 1 ]; then
-              echo "Failed to create Altare app after retries."
+              echo "Failed to create Altare app after retries. SG location is fixed to $ALTARE_LOCATION; retry the workflow when Altare capacity/allocation frees up."
               exit 1
             fi
           fi
